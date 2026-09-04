@@ -1,6 +1,7 @@
 # Tuck
 
-A small macOS menu bar hider. One Swift file, no dependencies, no permissions.
+A small macOS menu bar hider. One Swift file, no dependencies. Hiding and
+showing need no permissions; the right-click menu needs Accessibility.
 
 Before:
 
@@ -78,6 +79,8 @@ is missing.
 | `autoHideSeconds` | Seconds after a reveal before Tuck hides again. The timer waits while the pointer is in the menu bar. `0` disables auto-hide. |
 | `revealOnHover` | Reveal when the pointer enters the menu bar within 300 points left of the chevron. |
 | `startHidden` | State at launch. |
+| `rightClickMenu` | Intercept right-clicks on menu bar icons to offer Tuck / Untuck. Needs Accessibility. |
+| `rightClickNeedsOption` | Only intercept when ⌥ is held, so apps keep their own right-click. |
 
 Config is read at launch. Restart the app after a change:
 `tuck quit && open -a ~/.local/share/tuck/app/Tuck.app`.
@@ -104,10 +107,26 @@ the menu bar itself, means everything is hidden.
 terminal that runs it. It exists for the case where an app reinstalls and its
 icon reappears to the right of the divider. It has not been needed yet.
 
-## Right-click menu
+## Right-click any icon
 
-Right-click or control-click the chevron: show or hide, a reminder of the
-⌘-drag rule, and quit.
+Right-click any menu bar icon and Tuck offers "Tuck this icon" or "Untuck
+this icon". Pick one and Tuck ⌘-drags the icon across the divider for you.
+
+![Right-click menu on the Wi-Fi icon offering Untuck](docs/right-click.png)
+
+This is the one feature that needs a permission. Tuck installs a session
+event tap for right-clicks in the menu bar, and macOS requires Accessibility
+for that. Tuck prompts on first launch; grant it under System Settings,
+Privacy & Security, Accessibility. Tuck retries every 30 seconds, so no
+restart is needed. Without the grant, right-clicks pass through untouched and
+everything else still works.
+
+Right-clicks outside the menu bar, on the clock, on Control Center, and on
+Tuck's own chevron are never intercepted. If some app needs right-click on
+its own icon, set `rightClickNeedsOption` and hold ⌥ for Tuck's menu instead.
+
+Right-click or control-click the chevron itself: show or hide, a reminder of
+the ⌘-drag rule, and quit.
 
 ## Things learned on macOS 26.3
 

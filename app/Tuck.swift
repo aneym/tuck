@@ -13,6 +13,8 @@ struct Config {
     var autoHideSeconds: Double = 10
     var revealOnHover = false
     var startHidden = true
+    var rightClickMenu = true
+    var rightClickNeedsOption = false
 
     static func load() -> Config {
         var c = Config()
@@ -24,6 +26,8 @@ struct Config {
         if let v = obj["autoHideSeconds"] as? Double { c.autoHideSeconds = v }
         if let v = obj["revealOnHover"] as? Bool { c.revealOnHover = v }
         if let v = obj["startHidden"] as? Bool { c.startHidden = v }
+        if let v = obj["rightClickMenu"] as? Bool { c.rightClickMenu = v }
+        if let v = obj["rightClickNeedsOption"] as? Bool { c.rightClickNeedsOption = v }
         return c
     }
 }
@@ -228,6 +232,107 @@ final class Controller: NSObject {
             }
         }
         if config.startHidden { hide() } else { show() }
+        if config.rightClickMenu { installRightClickTap() }
+    }
+
+    // MARK: right-click on any icon → Tuck / Untuck
+
+    private var tap: CFMachPort?
+    private var pendingItem: BarWindow?
+
+    private func installRightClickTap() {
+        let opts = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
+        guard AXIsProcessTrustedWithOptions(opts) else {
+            log("right-click menu off: Accessibility not granted to Tuck.app (prompted); retrying in 30s")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 30) { [weak self] in self?.installRightClickTap() }
+            return
+        }
+        let mask = (1 << CGEventType.rightMouseDown.rawValue) | (1 << CGEventType.rightMouseUp.rawValue)
+        let callback: CGEventTapCallBack = { _, type, event, refcon in
+            guard let refcon else { return Unmanaged.passUnretained(event) }
+            let me = Unmanaged<Controller>.fromOpaque(refcon).takeUnretainedValue()
+            return me.handleTap(type: type, event: event)
+        }
+        guard let tap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap,
+                                          options: .defaultTap, eventsOfInterest: CGEventMask(mask),
+                                          callback: callback,
+                                          userInfo: Unmanaged.passUnretained(self).toOpaque())
+        else { log("right-click menu off: event tap creation failed"); return }
+        self.tap = tap
+        let source = CFMachPortCreateRunLoopSource(nil, tap, 0)
+        CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
+        CGEvent.tapEnable(tap: tap, enable: true)
+        log("right-click menu on")
+    }
+
+    /// Screen-coordinate x range of one of our own status items (AppKit and CG share x).
+    private func xRange(_ item: NSStatusItem) -> ClosedRange<CGFloat>? {
+        guard let f = item.button?.window?.frame else { return nil }
+        return f.minX...f.maxX
+    }
+
+    private func handleTap(type: CGEventType, event: CGEvent) -> Unmanaged<CGEvent>? {
+        let pass = Unmanaged.passUnretained(event)
+        if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+            if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
+            return pass
+        }
+        if config.rightClickNeedsOption && !event.flags.contains(.maskAlternate) { return pass }
+        let p = event.location // CG coordinates, origin top-left of the main display
+        guard let screen = NSScreen.screens.first, p.y < menuBarHeight(screen) else { return pass }
+        if type == .rightMouseUp { return pendingItem == nil ? pass : nil }
+        guard let item = Layout.items().first(where: { $0.frame.minX <= p.x && p.x < $0.frame.maxX })
+        else { return pass }
+        // Our chevron and divider keep their own behaviour; items right of the chevron are
+        // macOS-pinned (Control Center, clock) and cannot move.
+        if let t = xRange(toggle), t.contains(p.x) || item.frame.minX >= t.upperBound { return pass }
+        if !hidden, let d = xRange(divider), d.contains(p.x) { return pass }
+        pendingItem = item
+        DispatchQueue.main.async { [weak self] in self?.popupItemMenu(at: p, item: item) }
+        return nil
+    }
+
+    private func popupItemMenu(at p: CGPoint, item: BarWindow) {
+        guard let screen = NSScreen.screens.first else { pendingItem = nil; return }
+        let dividerMaxX = divider.button?.window?.frame.maxX ?? 0
+        let inHiddenZone = item.frame.midX < dividerMaxX
+        let menu = NSMenu()
+        let move = NSMenuItem(title: inHiddenZone ? "Untuck this icon (keep it visible)" : "Tuck this icon",
+                              action: #selector(moveClicked(_:)), keyEquivalent: "")
+        move.target = self
+        move.representedObject = NSValue(rect: item.frame)
+        menu.addItem(move)
+        menu.addItem(.separator())
+        menu.addItem(withTitle: hidden ? "Show hidden icons" : "Hide icons",
+                     action: #selector(menuToggle), keyEquivalent: "").target = self
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "Quit Tuck", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "")
+        let where_ = NSPoint(x: p.x, y: screen.frame.maxY - p.y)
+        NSApp.activate(ignoringOtherApps: true)
+        menu.popUp(positioning: nil, at: where_, in: nil)
+        pendingItem = nil
+    }
+
+    @objc private func moveClicked(_ sender: NSMenuItem) {
+        guard let frame = (sender.representedObject as? NSValue)?.rectValue else { return }
+        let wasHidden = hidden
+        if wasHidden { show() }
+        DispatchQueue.global().async { [weak self] in
+            guard let self else { return }
+            if wasHidden { usleep(500_000) }
+            var dividerMinX: CGFloat = 0, dividerMaxX: CGFloat = 0, toggleMinX: CGFloat = 0
+            DispatchQueue.main.sync {
+                dividerMinX = self.divider.button?.window?.frame.minX ?? 0
+                dividerMaxX = self.divider.button?.window?.frame.maxX ?? 0
+                toggleMinX = self.toggle.button?.window?.frame.minX ?? 0
+            }
+            let inHiddenZone = frame.midX < dividerMaxX
+            let from = CGPoint(x: frame.midX, y: frame.midY)
+            let to = CGPoint(x: inHiddenZone ? toggleMinX - 2 : dividerMinX - 4, y: frame.midY)
+            log("\(inHiddenZone ? "untuck" : "tuck") icon at x=\(Int(from.x)) → x=\(Int(to.x))")
+            Arrange.commandDrag(from: from, to: to)
+            DispatchQueue.main.async { self.scheduleAutoHide() }
+        }
     }
 
     // MARK: state

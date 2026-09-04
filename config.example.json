@@ -1,5 +1,7 @@
 {
   "autoHideSeconds": 10,
   "revealOnHover": false,
-  "startHidden": true
+  "startHidden": true,
+  "rightClickMenu": true,
+  "rightClickNeedsOption": false
 }
