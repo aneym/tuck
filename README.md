@@ -1,40 +1,69 @@
 # Tuck
 
-Hides macOS menu bar icons behind a divider. Default view: the Tuck chevron,
-Control Center, and the clock. Click the chevron to reveal everything for
-`autoHideSeconds`, then it tucks away again.
+A small macOS menu bar hider. One Swift file, no dependencies, no permissions.
+
+Before:
+
+![Menu bar with seventeen icons](docs/before.png)
+
+After, the default state. Only the Tuck chevron, Control Center, and the clock:
+
+![Menu bar showing only chevron, Control Center, and clock](docs/hidden.png)
+
+Click the chevron and everything comes back for ten seconds:
+
+![Menu bar with all icons revealed and a thin divider before the chevron](docs/shown.png)
+
+## Why
+
+Bartender does this, but it wants Screen Recording and Accessibility, and it
+has changed hands. Ice does this and is good, but it carries private-API code
+for its floating panel, and that code breaks on macOS point releases. Tuck
+does the one thing I wanted and stays inside public AppKit so it keeps working.
 
 ## How it works
 
-Tuck owns two status items: a divider and a chevron toggle. To hide, it sets
-the divider's length to 10,000 points, which pushes every item to its left off
-the left edge of the bar, where macOS clips them. To show, it sets the length
-back to 10 points. Public AppKit only, no permissions.
+Tuck owns two status items: a divider and a chevron toggle.
 
-On first launch Tuck asks AppKit to place both items at the right end of the
-third-party section, so every existing icon lands in the hidden zone without
-any dragging. Move an icon to the right of the divider with ⌘-drag to keep it
-always visible. Move it back to hide it again.
+To hide, it sets the divider's length to 10,000 points. Every item to the
+left of the divider gets pushed off the left edge of the menu bar, and macOS
+clips it. To show, it sets the length back to 10 points and the items slide
+back into place. That is the whole trick. Hidden Bar and Dozer used it too.
 
-The clock and Control Center are pinned by macOS and cannot be hidden. Wi-Fi,
-Sound, and Now Playing are ordinary items on macOS 26 and hide like the rest.
-The `NSStatusItem VisibleCC *` keys in `com.apple.controlcenter` do not hide
-them on 26.3; the divider is the working path.
+On first launch, Tuck writes `NSStatusItem Preferred Position` keys for its
+two items so AppKit places them at the right end of the third-party section.
+Every icon you already had lands in the hidden zone. No dragging needed.
+
+To keep an icon always visible, ⌘-drag it to the right of the divider while
+the bar is revealed. ⌘-drag it back to hide it again. macOS remembers the
+order.
+
+The clock and Control Center are pinned by macOS and cannot be moved. On
+macOS 26, Wi-Fi, Sound, and Now Playing are ordinary draggable items and hide
+like everything else.
 
 ## Install
 
+Requires macOS 26 and Xcode command line tools.
+
 ```sh
+git clone https://github.com/aneym/tuck.git
+cd tuck
 ./install.sh
 ```
 
-Installs from a runtime copy under `~/.local/share/tuck` (launchd cannot exec
-from external volumes), builds `Tuck.app` locally, links `~/.local/bin/tuck`,
-and loads `com.aneyman.tuck.menubar` as a launch agent. Loadout runs this on
-every sync.
+The installer builds `Tuck.app` locally with an ad-hoc signature, links
+`~/.local/bin/tuck`, and loads the launch agent `com.aneyman.tuck.menubar` so
+Tuck starts at login. Run it again after pulling changes.
+
+If the checkout lives on an external volume, the installer first syncs a
+runtime copy to `~/.local/share/tuck`. launchd will not exec from external
+volumes.
 
 ## Config
 
-`~/.config/tuck/config.json` (loadout writes it from the machine profile):
+`~/.config/tuck/config.json`. The installer writes the defaults if the file
+is missing.
 
 ```json
 {
@@ -44,17 +73,60 @@ every sync.
 }
 ```
 
-`revealOnHover` reveals when the pointer enters the menu bar within 300 points
-left of the chevron. Config is read at launch; restart the app after a change.
+| Key | What it does |
+| --- | --- |
+| `autoHideSeconds` | Seconds after a reveal before Tuck hides again. The timer waits while the pointer is in the menu bar. `0` disables auto-hide. |
+| `revealOnHover` | Reveal when the pointer enters the menu bar within 300 points left of the chevron. |
+| `startHidden` | State at launch. |
+
+Config is read at launch. Restart the app after a change:
+`tuck quit && open -a ~/.local/share/tuck/app/Tuck.app`.
 
 ## CLI
 
 ```
-tuck show | hide | toggle | quit
-tuck layout    # every menu bar item with x, width, and autosave name
-tuck arrange   # ⌘-drag stray items left of the divider (needs Accessibility)
+tuck show      reveal hidden icons
+tuck hide      hide them
+tuck toggle
+tuck quit
+tuck layout    print every menu bar item with x, width, and autosave name
+tuck arrange   ⌘-drag stray items to the left of the divider
 ```
 
-`show`, `hide`, and `toggle` are distributed notifications, so any script can
-drive Tuck. `arrange` is a fallback for items that appear right of the divider
-after an app reinstall; it has not been needed on this machine.
+`show`, `hide`, and `toggle` are distributed notifications, so any script or
+automation can drive Tuck without touching the app.
+
+`layout` reads window bounds from the window server. It needs no permission
+and is the fastest way to check what is on the bar. Four lines, one of them
+the menu bar itself, means everything is hidden.
+
+`arrange` synthesizes ⌘-drags with CGEvent and needs Accessibility for the
+terminal that runs it. It exists for the case where an app reinstalls and its
+icon reappears to the right of the divider. It has not been needed yet.
+
+## Right-click menu
+
+Right-click or control-click the chevron: show or hide, a reminder of the
+⌘-drag rule, and quit.
+
+## Things learned on macOS 26.3
+
+- Every third-party status item is hosted inside the Control Center process.
+  The window list reports "Control Center" as the owner for all of them. The
+  window name carries the item's autosave name, which is how `tuck layout`
+  tells them apart.
+- The `NSStatusItem VisibleCC WiFi` family of keys in `com.apple.controlcenter`
+  does not hide those items on 26.3, even after restarting Control Center. The
+  divider handles them instead.
+- A 10,000 point status item still works as a hider on 26.3.
+
+## Files
+
+```
+app/Tuck.swift        the app, the CLI, and the layout and arrange tools
+app/build.sh          swiftc + ad-hoc codesign with a stable requirement
+install.sh            runtime copy, build, CLI link, launch agent
+launchd/              plist template
+config.example.json   defaults
+docs/                 screenshots
+```
