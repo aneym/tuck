@@ -1,0 +1,5 @@
+#!/bin/bash
+# tuck show|hide|toggle|layout|arrange|quit
+set -euo pipefail
+ROOT="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
+exec "$ROOT/app/Tuck.app/Contents/MacOS/Tuck" "${1:-help}"
