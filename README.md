@@ -24,12 +24,15 @@ does the one thing I wanted and stays inside public AppKit so it keeps working.
 
 ## How it works
 
-Tuck owns two status items: a divider and a chevron toggle.
+Tuck owns three status items: a chevron toggle, a divider, and a spacer that
+sits just left of the divider and has no width while icons show.
 
-To hide, it sets the divider's length to 10,000 points. Every item to the
-left of the divider gets pushed off the left edge of the menu bar, and macOS
-clips it. To show, it sets the length back to 10 points and the items slide
-back into place. That is the whole trick. Hidden Bar and Dozer used it too.
+To hide, it widens the divider and the spacer to just under half the screen
+width each. Together they need more room than the bar has, so every item to
+their left either gets pushed off the left edge or goes into the macOS
+overflow. To show, it sets the divider back to 10 points and the spacer to
+zero, and the items slide back into place. Hidden Bar and Dozer used the
+one-item version of this trick.
 
 On first launch, Tuck writes `NSStatusItem Preferred Position` keys for its
 two items so AppKit places them at the right end of the third-party section.
@@ -138,6 +141,20 @@ the ⌘-drag rule, and quit.
   does not hide those items on 26.3, even after restarting Control Center. The
   divider handles them instead.
 - A 10,000 point status item still works as a hider on 26.3.
+
+## Things learned on macOS 27.2
+
+- Status items live in the MenuBarAgent process and no longer show up in the
+  window list, so `tuck layout`, `tuck arrange` and the right-click menu find
+  no items. Accessibility still reads them: `menu bar items of menu bar 1` (or
+  2) of each app process in System Events gives each icon's position.
+- A status item wider than about half the screen is dropped into the macOS
+  overflow on its own, and the items to its left stay put. The 10,000 point
+  divider stopped hiding anything.
+- The bar is laid out right to left. The first item that does not fit goes
+  into the overflow together with everything to its left. Two items, each
+  under the half-screen limit, always run out of room, so everything left of
+  them is hidden whatever app menus are showing.
 
 ## Files
 

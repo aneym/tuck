@@ -3,7 +3,7 @@ import CoreGraphics
 import Foundation
 
 // Tuck: hides menu bar items behind a divider. Everything left of the divider
-// is pushed off the left edge of the bar by giving the divider a huge length.
+// is pushed off the bar, or into the macOS overflow, by two wide spacer items.
 // Public AppKit only. No permissions for hide/show. `tuck arrange` (⌘-drag via
 // CGEvent) needs Accessibility.
 
@@ -174,12 +174,15 @@ enum CLI {
 // MARK: - App
 
 final class Controller: NSObject {
-    static let hiddenLength: CGFloat = 10_000
     static let shownLength: CGFloat = 10
+    static var hiddenLength: CGFloat {
+        ((NSScreen.screens.first?.frame.width ?? 2560) / 2 - 40).rounded(.down)
+    }
 
     let config: Config
     let toggle: NSStatusItem
     let divider: NSStatusItem
+    let spacer: NSStatusItem
     private(set) var hidden = false
     private var timer: Timer?
     private var hoverMonitor: Any?
@@ -210,10 +213,16 @@ final class Controller: NSObject {
             d.set(0, forKey: "NSStatusItem Preferred Position tuck.toggle")
             d.set(1, forKey: "NSStatusItem Preferred Position tuck.divider")
         }
+        if d.object(forKey: "NSStatusItem Preferred Position tuck.spacer") == nil {
+            let dividerPosition = d.double(forKey: "NSStatusItem Preferred Position tuck.divider")
+            d.set(dividerPosition + 1, forKey: "NSStatusItem Preferred Position tuck.spacer")
+        }
         toggle = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         toggle.autosaveName = "tuck.toggle"
         divider = NSStatusBar.system.statusItem(withLength: Controller.shownLength)
         divider.autosaveName = "tuck.divider"
+        spacer = NSStatusBar.system.statusItem(withLength: 0)
+        spacer.autosaveName = "tuck.spacer"
         super.init()
 
         toggle.button?.target = self
@@ -340,6 +349,7 @@ final class Controller: NSObject {
     func show() {
         hidden = false
         divider.length = Controller.shownLength
+        spacer.length = 0
         divider.button?.image = line
         toggle.button?.image = chevronRight
         scheduleAutoHide()
@@ -348,6 +358,7 @@ final class Controller: NSObject {
     func hide() {
         hidden = true
         divider.length = Controller.hiddenLength
+        spacer.length = Controller.hiddenLength
         divider.button?.image = nil
         toggle.button?.image = chevronLeft
         timer?.invalidate()
