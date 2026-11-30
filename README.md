@@ -1,7 +1,8 @@
 # Tuck
 
-A small macOS menu bar hider. One Swift file, no dependencies. Hiding and
-showing need no permissions; the right-click menu needs Accessibility.
+A small macOS menu bar hider with no external dependencies. On macOS 27, Tuck
+changes app visibility instead of moving items across the bar. On macOS 26,
+Tuck still uses a divider. The screenshots below show the macOS 26 version.
 
 Before:
 
@@ -17,22 +18,28 @@ Click the chevron and everything comes back for ten seconds:
 
 ## Why
 
-Bartender does this, but it wants Screen Recording and Accessibility, and it
-has changed hands. Ice does this and is good, but it carries private-API code
-for its floating panel, and that code breaks on macOS point releases. Tuck
-does the one thing I wanted and stays inside public AppKit so it keeps working.
+Tuck uses the real menu bar and its real icons, not an overlay or captured
+copies. It does not ask for Screen Recording.
 
 ## How it works
 
-Tuck owns three status items: a chevron toggle, a divider, and a spacer that
-sits just left of the divider and has no width while icons show.
+**macOS 27:** The chevron stays the same width. `hiddenBundleIDs` lists the apps
+Tuck may hide, and `pinnedBundleIDs` wins if an app is in both lists. The
+default hides nothing until you opt in. The built-in app visibility switches
+operate per app: if Raycast owns both a to-do count and another item, pinning
+Raycast keeps both. macOS still decides placement and native overflow.
 
-To hide, it widens the divider and the spacer to just under half the screen
-width each. Together they need more room than the bar has, so every item to
-their left either gets pushed off the left edge or goes into the macOS
-overflow. To show, it sets the divider back to 10 points and the spacer to
-zero, and the items slide back into place. Hidden Bar and Dozer used the
-one-item version of this trick.
+The macOS 27 path needs Full Disk Access for Tuck to read and update the
+Control Center preferences. Tuck leaves the bar expanded and reports an error
+if it cannot read them. It doesn't turn on apps already disabled by the user.
+It records the switches it changed before writing, restores them on reveal or
+quit, and also restores them on the next launch after a crash. This uses an
+undocumented preferences format; macOS updates can change it.
+For the most stable placement across states, hide apps to the left of your
+rightmost group of pinned items. macOS may still adjust item spacing.
+
+**macOS 26:** Tuck owns a chevron and a divider. The divider widens to push
+icons to its left out of the visible bar. No permission is needed for hide/show.
 
 On first launch, Tuck writes `NSStatusItem Preferred Position` keys for its
 two items so AppKit places them at the right end of the third-party section.
@@ -84,6 +91,8 @@ is missing.
 | `startHidden` | State at launch. |
 | `rightClickMenu` | Intercept right-clicks on menu bar icons to offer Tuck / Untuck. Needs Accessibility. |
 | `rightClickNeedsOption` | Only intercept when ⌥ is held, so apps keep their own right-click. |
+| `hiddenBundleIDs` | macOS 27: bundle IDs eligible to hide. |
+| `pinnedBundleIDs` | macOS 27: bundle IDs Tuck must never hide. |
 
 Config is read at launch. Restart the app after a change:
 `tuck quit && open -a ~/.local/share/tuck/app/Tuck.app`.
@@ -95,6 +104,7 @@ tuck show      reveal hidden icons
 tuck hide      hide them
 tuck toggle
 tuck quit
+tuck recover   restore Tuck's changed switches with the app stopped
 tuck layout    print every menu bar item with x, width, and autosave name
 tuck arrange   ⌘-drag stray items to the left of the divider
 ```
@@ -102,7 +112,7 @@ tuck arrange   ⌘-drag stray items to the left of the divider
 `show`, `hide`, and `toggle` are distributed notifications, so any script or
 automation can drive Tuck without touching the app.
 
-`layout` reads window bounds from the window server. It needs no permission
+On macOS 26, `layout` reads window bounds from the window server. It needs no permission
 and is the fastest way to check what is on the bar. Four lines, one of them
 the menu bar itself, means everything is hidden.
 
@@ -110,7 +120,7 @@ the menu bar itself, means everything is hidden.
 terminal that runs it. It exists for the case where an app reinstalls and its
 icon reappears to the right of the divider. It has not been needed yet.
 
-## Right-click any icon
+## Right-click any icon (macOS 26)
 
 Right-click any menu bar icon and Tuck offers "Tuck this icon" or "Untuck
 this icon". Pick one and Tuck ⌘-drags the icon across the divider for you.
@@ -142,24 +152,11 @@ the ⌘-drag rule, and quit.
   divider handles them instead.
 - A 10,000 point status item still works as a hider on 26.3.
 
-## Things learned on macOS 27.2
-
-- Status items live in the MenuBarAgent process and no longer show up in the
-  window list, so `tuck layout`, `tuck arrange` and the right-click menu find
-  no items. Accessibility still reads them: `menu bar items of menu bar 1` (or
-  2) of each app process in System Events gives each icon's position.
-- A status item wider than about half the screen is dropped into the macOS
-  overflow on its own, and the items to its left stay put. The 10,000 point
-  divider stopped hiding anything.
-- The bar is laid out right to left. The first item that does not fit goes
-  into the overflow together with everything to its left. Two items, each
-  under the half-screen limit, always run out of room, so everything left of
-  them is hidden whatever app menus are showing.
-
 ## Files
 
 ```
 app/Tuck.swift        the app, the CLI, and the layout and arrange tools
+app/MenuBarVisibility.swift  per-app visibility and recovery on macOS 27
 app/build.sh          swiftc + ad-hoc codesign with a stable requirement
 install.sh            runtime copy, build, CLI link, launch agent
 launchd/              plist template

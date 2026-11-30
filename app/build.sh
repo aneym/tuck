@@ -11,6 +11,6 @@ SIGN_REQUIREMENT='=designated => identifier "com.aneyman.tuck.menubar"'
 
 mkdir -p "$APP/Contents/MacOS"
 cp Info.plist "$APP/Contents/Info.plist"
-swiftc -O -target arm64-apple-macos26.0 Tuck.swift -o "$APP/Contents/MacOS/Tuck"
+swiftc -O -target arm64-apple-macos26.0 Tuck.swift MenuBarVisibility.swift -o "$APP/Contents/MacOS/Tuck"
 codesign --force --options runtime --requirements "$SIGN_REQUIREMENT" --sign - "$APP"
 echo "Built $PWD/$APP"
