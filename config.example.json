@@ -3,7 +3,5 @@
   "revealOnHover": false,
   "startHidden": true,
   "rightClickMenu": true,
-  "rightClickNeedsOption": false,
-  "hiddenBundleIDs": [],
-  "pinnedBundleIDs": []
+  "rightClickNeedsOption": false
 }

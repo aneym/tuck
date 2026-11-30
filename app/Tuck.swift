@@ -3,6 +3,11 @@ import CoreGraphics
 import Foundation
 import OSLog
 
+// Tuck: hides menu bar items behind a divider. Everything left of the divider
+// is pushed off the bar, or into the macOS overflow, by two wide spacer items.
+// Public AppKit only. No permissions for hide/show. `tuck arrange` (⌘-drag via
+// CGEvent) needs Accessibility.
+
 let commandNotification = Notification.Name("com.aneyman.tuck.command")
 
 struct Config {
@@ -11,8 +16,6 @@ struct Config {
     var startHidden = true
     var rightClickMenu = true
     var rightClickNeedsOption = false
-    var hiddenBundleIDs: [String] = []
-    var pinnedBundleIDs: [String] = []
 
     static func load() -> Config {
         var c = Config()
@@ -26,8 +29,6 @@ struct Config {
         if let v = obj["startHidden"] as? Bool { c.startHidden = v }
         if let v = obj["rightClickMenu"] as? Bool { c.rightClickMenu = v }
         if let v = obj["rightClickNeedsOption"] as? Bool { c.rightClickNeedsOption = v }
-        if let v = obj["hiddenBundleIDs"] as? [String] { c.hiddenBundleIDs = v }
-        if let v = obj["pinnedBundleIDs"] as? [String] { c.pinnedBundleIDs = v }
         return c
     }
 }
@@ -81,7 +82,7 @@ enum Layout {
 enum Arrange {
     static func run() -> Int32 {
         guard AXIsProcessTrusted() else {
-            print("Accessibility is not granted to this process. Grant it (System Settings → Privacy & Security → Accessibility) or ⌘-drag the icons left of the divider by hand.")
+            print("This command requires an existing Accessibility grant. You can also ⌘-drag the icons left of the divider by hand.")
             return 2
         }
         CLI.send("show")
@@ -157,26 +158,7 @@ enum CLI {
     /// Returns an exit code when argv asked for a CLI action; nil means run the app.
     static func handle(_ args: [String]) -> Int32? {
         guard args.count >= 2 else { return nil }
-        if #available(macOS 27, *), ["layout", "arrange"].contains(args[1]) {
-            print("On macOS 27, choose apps with hiddenBundleIDs in ~/.config/tuck/config.json.")
-            return 2
-        }
         switch args[1] {
-        case "recover":
-            if let bundle = Bundle.main.bundleIdentifier,
-               NSRunningApplication.runningApplications(withBundleIdentifier: bundle).contains(where: {
-                   $0.processIdentifier != ProcessInfo.processInfo.processIdentifier
-               }) {
-                print("Quit Tuck before recovering its menu bar changes.")
-                return 2
-            }
-            do {
-                try MenuBarVisibility().restore()
-                return 0
-            } catch {
-                print("Could not restore menu bar apps: \(error.localizedDescription)")
-                return 1
-            }
         case "show", "hide", "toggle", "quit":
             send(args[1]); return 0
         case "layout":
@@ -184,7 +166,7 @@ enum CLI {
         case "arrange":
             return Arrange.run()
         case "-h", "--help", "help":
-            print("usage: tuck show|hide|toggle|layout|arrange|recover|quit"); return 0
+            print("usage: tuck show|hide|toggle|layout|arrange|quit"); return 0
         default:
             print("unknown command: \(args[1])"); return 1
         }
@@ -195,11 +177,14 @@ enum CLI {
 
 final class Controller: NSObject {
     static let shownLength: CGFloat = 10
-    static let hiddenLength: CGFloat = 10_000
+    static var hiddenLength: CGFloat {
+        ((NSScreen.screens.first?.frame.width ?? 2560) / 2 - 40).rounded(.down)
+    }
 
     let config: Config
     let toggle: NSStatusItem
     let divider: NSStatusItem
+    let spacer: NSStatusItem
     private(set) var hidden = false
     private var timer: Timer?
     private var hoverMonitor: Any?
@@ -230,10 +215,16 @@ final class Controller: NSObject {
             d.set(0, forKey: "NSStatusItem Preferred Position tuck.toggle")
             d.set(1, forKey: "NSStatusItem Preferred Position tuck.divider")
         }
+        if d.object(forKey: "NSStatusItem Preferred Position tuck.spacer") == nil {
+            let dividerPosition = d.double(forKey: "NSStatusItem Preferred Position tuck.divider")
+            d.set(dividerPosition + 1, forKey: "NSStatusItem Preferred Position tuck.spacer")
+        }
         toggle = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         toggle.autosaveName = "tuck.toggle"
         divider = NSStatusBar.system.statusItem(withLength: Controller.shownLength)
         divider.autosaveName = "tuck.divider"
+        spacer = NSStatusBar.system.statusItem(withLength: 0)
+        spacer.autosaveName = "tuck.spacer"
         super.init()
 
         toggle.button?.target = self
@@ -261,10 +252,8 @@ final class Controller: NSObject {
     private var pendingItem: BarWindow?
 
     private func installRightClickTap() {
-        let opts = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
-        guard AXIsProcessTrustedWithOptions(opts) else {
-            log("right-click menu off: Accessibility not granted to Tuck.app (prompted); retrying in 30s")
-            DispatchQueue.main.asyncAfter(deadline: .now() + 30) { [weak self] in self?.installRightClickTap() }
+        guard AXIsProcessTrusted() else {
+            log("right-click on other apps’ icons is off: no existing Accessibility grant")
             return
         }
         let mask = (1 << CGEventType.rightMouseDown.rawValue) | (1 << CGEventType.rightMouseUp.rawValue)
@@ -360,6 +349,7 @@ final class Controller: NSObject {
     func show() {
         hidden = false
         divider.length = Controller.shownLength
+        spacer.length = 0
         divider.button?.image = line
         toggle.button?.image = chevronRight
         scheduleAutoHide()
@@ -368,6 +358,7 @@ final class Controller: NSObject {
     func hide() {
         hidden = true
         divider.length = Controller.hiddenLength
+        spacer.length = Controller.hiddenLength
         divider.button?.image = nil
         toggle.button?.image = chevronLeft
         timer?.invalidate()
@@ -443,26 +434,18 @@ final class Controller: NSObject {
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     var controller: Controller?
-    var nativeController: NativeController?
     func applicationDidFinishLaunching(_ notification: Notification) {
         let config = Config.load()
         log("tuck start autoHide=\(config.autoHideSeconds)s hover=\(config.revealOnHover) startHidden=\(config.startHidden)")
-        if #available(macOS 27, *) { nativeController = NativeController(config: config) }
-        else { controller = Controller(config: config) }
-    }
-
-    func applicationWillTerminate(_ notification: Notification) {
-        nativeController?.restore()
+        controller = Controller(config: config)
     }
 }
 
-@main enum Tuck {
-    static func main() {
-        if let code = CLI.handle(CommandLine.arguments) { exit(code) }
-        let app = NSApplication.shared
-        let delegate = AppDelegate()
-        app.delegate = delegate
-        app.setActivationPolicy(.accessory)
-        app.run()
-    }
+if let code = CLI.handle(CommandLine.arguments) {
+    exit(code)
 }
+let app = NSApplication.shared
+let delegate = AppDelegate()
+app.delegate = delegate
+app.setActivationPolicy(.accessory)
+app.run()
